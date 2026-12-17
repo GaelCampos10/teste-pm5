@@ -11,12 +11,25 @@ button{width:100%;min-height:56px;border:0;border-radius:14px;background:#0b5cad
 .g{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
 .c{background:#fff;border:1px solid #dde3ea;border-radius:14px;padding:12px}
 .c b{display:block;font-size:32px}
+input,select{width:100%;box-sizing:border-box;min-height:48px;font-size:17px;margin-bottom:10px;padding:0 12px;border-radius:12px;border:1px solid #c5ced8;background:#fff}
+#aviso{margin-top:10px;font-weight:700}
+#ranking{text-align:left;font-size:18px;line-height:1.9}
 #status{margin:12px 0;color:#526272}
 </style>
 </head>
 <body>
 <button id="conectar">Conectar ao PM5</button>
 <div id="status">Desconectado</div>
+<input id="nome" placeholder="Nome do aluno">
+<select id="treino">
+<option value="m2000">2000 m</option>
+<option value="m500">500 m</option>
+<option value="m5000">5000 m</option>
+<option value="s1800">30 minutos</option>
+<option value="s60">60 segundos</option>
+</select>
+<button id="iniciar">Iniciar treino</button>
+<div id="aviso"></div>
 <div id="ritmo">--:--</div><div>ritmo /500 m</div>
 <div class="g">
 <div class="c"><b id="tempo">--</b>tempo</div>
@@ -26,6 +39,8 @@ button{width:100%;min-height:56px;border:0;border-radius:14px;background:#0b5cad
 <div class="c"><b id="kcal">--</b>kcal (monitor)</div>
 <div class="c"><b id="bpm">--</b>bpm</div>
 </div>
+<h2>Ranking do treino</h2>
+<ol id="ranking"></ol>
 <script>
 const uuid = n => `ce06${n}-43e5-11e4-916c-0800200c9a66`;
 const $ = id => document.getElementById(id);
@@ -33,7 +48,51 @@ const u16 = (v,i) => v.getUint8(i) | v.getUint8(i+1) << 8;
 const u24 = (v,i) => u16(v,i) | v.getUint8(i+2) << 16;
 const mmss = s => { const t = Math.round(s*10); return Math.floor(t/600) + ":" + ((t%600)/10).toFixed(1).padStart(4,"0"); };
 
-function geral(v){ $("tempo").textContent = mmss(u24(v,0)/100); $("metros").textContent = Math.floor(u24(v,3)/10); }
+let atual = null, ultimo = null;
+const ler_ = () => { try { return JSON.parse(localStorage.getItem("resultados")) || []; } catch (e) { return []; } };
+const salvos = ler_();
+
+function ranking(){
+  const t = $("treino").value, porDistancia = t[0] === "m";
+  const lista = salvos.filter(r => r.treino === t).sort((a,b) => porDistancia ? a.valor - b.valor : b.valor - a.valor);
+  $("ranking").replaceChildren(...lista.map(r => {
+    const li = document.createElement("li");
+    li.textContent = r.nome + " · " + (porDistancia ? mmss(r.valor) : Math.floor(r.valor) + " m") + " · " + r.data;
+    return li;
+  }));
+}
+function acompanhar(segundos, metros){
+  if (!atual) return;
+  const porDistancia = atual.treino[0] === "m", meta = +atual.treino.slice(1);
+  const x = porDistancia ? metros : segundos, y = porDistancia ? segundos : metros;
+  if (!atual.zerado) {
+    if (segundos < 5 && metros < 25) { atual.zerado = true; ultimo = {x, y}; }
+    return;
+  }
+  if (x >= meta) {
+    const f = x > ultimo.x ? (meta - ultimo.x) / (x - ultimo.x) : 1;
+    const valor = ultimo.y + (y - ultimo.y) * f;
+    salvos.push({nome: atual.nome, treino: atual.treino, valor, data: new Date().toLocaleDateString("pt-BR")});
+    try { localStorage.setItem("resultados", JSON.stringify(salvos)); } catch (e) {}
+    $("aviso").textContent = "Resultado salvo: " + (porDistancia ? mmss(valor) : Math.floor(valor) + " m");
+    atual = null;
+    ranking();
+  } else ultimo = {x, y};
+}
+$("iniciar").onclick = () => {
+  const nome = $("nome").value.trim();
+  if (!nome) { $("aviso").textContent = "Escreva o nome do aluno."; return; }
+  atual = {nome, treino: $("treino").value, zerado: false};
+  $("aviso").textContent = "Programe o mesmo treino no PM5 e comece a remar.";
+};
+$("treino").onchange = () => { atual = null; $("aviso").textContent = ""; ranking(); };
+ranking();
+
+function geral(v){
+  const segundos = u24(v,0)/100, metros = u24(v,3)/10;
+  $("tempo").textContent = mmss(segundos); $("metros").textContent = Math.floor(metros);
+  acompanhar(segundos, metros);
+}
 function extra1(v){
   $("spm").textContent = v.getUint8(5);
   const hr = v.getUint8(6); $("bpm").textContent = (hr && hr !== 255) ? hr : "--";
