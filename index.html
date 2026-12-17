@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Teste PM5</title>
+<style>
+body{margin:0;padding:16px;font-family:system-ui,sans-serif;background:#f4f6f8;color:#14202b;text-align:center}
+button{width:100%;min-height:56px;border:0;border-radius:14px;background:#0b5cad;color:#fff;font-size:18px;font-weight:700}
+#ritmo{font-size:88px;font-weight:700;margin:16px 0 0}
+.g{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.c{background:#fff;border:1px solid #dde3ea;border-radius:14px;padding:12px}
+.c b{display:block;font-size:32px}
+#status{margin:12px 0;color:#526272}
+</style>
+</head>
+<body>
+<button id="conectar">Conectar ao PM5</button>
+<div id="status">Desconectado</div>
+<div id="ritmo">--:--</div><div>ritmo /500 m</div>
+<div class="g">
+<div class="c"><b id="tempo">--</b>tempo</div>
+<div class="c"><b id="metros">--</b>metros</div>
+<div class="c"><b id="spm">--</b>remadas/min</div>
+<div class="c"><b id="watts">--</b>watts</div>
+<div class="c"><b id="kcal">--</b>kcal (monitor)</div>
+<div class="c"><b id="bpm">--</b>bpm</div>
+</div>
+<script>
+const uuid = n => `ce06${n}-43e5-11e4-916c-0800200c9a66`;
+const $ = id => document.getElementById(id);
+const u16 = (v,i) => v.getUint8(i) | v.getUint8(i+1) << 8;
+const u24 = (v,i) => u16(v,i) | v.getUint8(i+2) << 16;
+const mmss = s => { const t = Math.round(s*10); return Math.floor(t/600) + ":" + ((t%600)/10).toFixed(1).padStart(4,"0"); };
+
+function geral(v){ $("tempo").textContent = mmss(u24(v,0)/100); $("metros").textContent = Math.floor(u24(v,3)/10); }
+function extra1(v){
+  $("spm").textContent = v.getUint8(5);
+  const hr = v.getUint8(6); $("bpm").textContent = (hr && hr !== 255) ? hr : "--";
+  const pace = u16(v,7)/100;
+  $("ritmo").textContent = pace ? mmss(pace) : "--:--";
+  $("watts").textContent = pace ? Math.round(2.8/Math.pow(pace/500,3)) : "--";
+}
+function extra2(v){ $("kcal").textContent = u16(v,6); }
+
+$("conectar").onclick = async () => {
+  if (!navigator.bluetooth) { $("status").textContent = "Este navegador não tem Bluetooth. Abra no Chrome."; return; }
+  try {
+    const device = await navigator.bluetooth.requestDevice({filters:[{namePrefix:"PM5"}], optionalServices:[uuid("0030")]});
+    $("status").textContent = "Conectando...";
+    device.addEventListener("gattserverdisconnected", () => $("status").textContent = "Desconectado");
+    const service = await (await device.gatt.connect()).getPrimaryService(uuid("0030"));
+    for (const [id, ler] of [["0031",geral],["0032",extra1],["0033",extra2]]) {
+      const c = await service.getCharacteristic(uuid(id));
+      c.addEventListener("characteristicvaluechanged", e => ler(e.target.value));
+      await c.startNotifications();
+    }
+    $("status").textContent = "Conectado a " + device.name;
+  } catch (e) { $("status").textContent = "Erro: " + e.message; }
+};
+</script>
+</body>
+</html>
