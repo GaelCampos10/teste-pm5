@@ -13,7 +13,7 @@ button{width:100%;min-height:56px;border:0;border-radius:14px;background:#0b5cad
 .c b{display:block;font-size:32px}
 input,select{width:100%;box-sizing:border-box;min-height:48px;font-size:17px;margin-bottom:10px;padding:0 12px;border-radius:12px;border:1px solid #c5ced8;background:#fff}
 #aviso{margin-top:10px;font-weight:700}
-#ranking{text-align:left;font-size:18px;line-height:1.9}
+#historico,#ranking{text-align:left;font-size:18px;line-height:1.9}
 #status{margin:12px 0;color:#526272}
 </style>
 </head>
@@ -28,7 +28,7 @@ input,select{width:100%;box-sizing:border-box;min-height:48px;font-size:17px;mar
 <option value="s1800">30 minutos</option>
 <option value="s60">60 segundos</option>
 </select>
-<button id="iniciar">Iniciar treino</button>
+<button id="enviar">Enviar treino ao PM5</button>
 <div id="aviso"></div>
 <div id="ritmo">--:--</div><div>ritmo /500 m</div>
 <div class="g">
@@ -41,6 +41,8 @@ input,select{width:100%;box-sizing:border-box;min-height:48px;font-size:17px;mar
 </div>
 <h2>Ranking do treino</h2>
 <ol id="ranking"></ol>
+<h2>Treinos realizados</h2>
+<ul id="historico"></ul>
 <script>
 const uuid = n => `ce06${n}-43e5-11e4-916c-0800200c9a66`;
 const $ = id => document.getElementById(id);
@@ -48,50 +50,64 @@ const u16 = (v,i) => v.getUint8(i) | v.getUint8(i+1) << 8;
 const u24 = (v,i) => u16(v,i) | v.getUint8(i+2) << 16;
 const mmss = s => { const t = Math.round(s*10); return Math.floor(t/600) + ":" + ((t%600)/10).toFixed(1).padStart(4,"0"); };
 
-let atual = null, ultimo = null;
-const ler_ = () => { try { return JSON.parse(localStorage.getItem("resultados")) || []; } catch (e) { return []; } };
-const salvos = ler_();
+let controle = null, andamento = null, ultimoSalvo = null;
+const lerSalvos = () => { try { return JSON.parse(localStorage.getItem("resultados")) || []; } catch (e) { return []; } };
+const salvos = lerSalvos().map(r => r.treino ? {nome: r.nome, data: r.data,
+  seg: r.treino[0] === "m" ? r.valor : +r.treino.slice(1),
+  m: r.treino[0] === "m" ? +r.treino.slice(1) : r.valor} : r);
 
-function ranking(){
-  const t = $("treino").value, porDistancia = t[0] === "m";
-  const lista = salvos.filter(r => r.treino === t).sort((a,b) => porDistancia ? a.valor - b.valor : b.valor - a.valor);
-  $("ranking").replaceChildren(...lista.map(r => {
-    const li = document.createElement("li");
-    li.textContent = r.nome + " · " + (porDistancia ? mmss(r.valor) : Math.floor(r.valor) + " m") + " · " + r.data;
-    return li;
-  }));
+const resumo = r => r.nome + " · " + Math.floor(r.m) + " m · " + mmss(r.seg) + " · " + r.data;
+const item = texto => { const li = document.createElement("li"); li.textContent = texto; return li; };
+function listas(){
+  const t = $("treino").value, porDistancia = t[0] === "m", meta = +t.slice(1);
+  const doTipo = salvos.filter(r => Math.abs((porDistancia ? r.m : r.seg) - meta) <= 1)
+    .sort((a,b) => porDistancia ? a.seg - b.seg : b.m - a.m);
+  $("ranking").replaceChildren(...doTipo.map(r => item(resumo(r))));
+  $("historico").replaceChildren(...salvos.slice().reverse().map(r => item(resumo(r))));
 }
-function acompanhar(segundos, metros){
-  if (!atual) return;
-  const porDistancia = atual.treino[0] === "m", meta = +atual.treino.slice(1);
-  const x = porDistancia ? metros : segundos, y = porDistancia ? segundos : metros;
-  if (!atual.zerado) {
-    if (segundos < 5 && metros < 25) { atual.zerado = true; ultimo = {x, y}; }
-    return;
-  }
-  if (x >= meta) {
-    const f = x > ultimo.x ? (meta - ultimo.x) / (x - ultimo.x) : 1;
-    const valor = ultimo.y + (y - ultimo.y) * f;
-    salvos.push({nome: atual.nome, treino: atual.treino, valor, data: new Date().toLocaleDateString("pt-BR")});
-    try { localStorage.setItem("resultados", JSON.stringify(salvos)); } catch (e) {}
-    $("aviso").textContent = "Resultado salvo: " + (porDistancia ? mmss(valor) : Math.floor(valor) + " m");
-    atual = null;
-    ranking();
-  } else ultimo = {x, y};
+function guardar(seg, m){
+  if (m < 50) return;
+  if (ultimoSalvo && Math.abs(ultimoSalvo.seg - seg) < 2 && Math.abs(ultimoSalvo.m - m) < 3) return;
+  ultimoSalvo = {seg, m};
+  salvos.push({nome: $("nome").value.trim() || "Sem nome", seg, m, data: new Date().toLocaleString("pt-BR", {dateStyle:"short", timeStyle:"short"})});
+  try { localStorage.setItem("resultados", JSON.stringify(salvos)); } catch (e) {}
+  $("aviso").textContent = "Treino salvo: " + Math.floor(m) + " m em " + mmss(seg);
+  listas();
 }
-$("iniciar").onclick = () => {
-  const nome = $("nome").value.trim();
-  if (!nome) { $("aviso").textContent = "Escreva o nome do aluno."; return; }
-  atual = {nome, treino: $("treino").value, zerado: false};
-  $("aviso").textContent = "Programe o mesmo treino no PM5 e comece a remar.";
-};
-$("treino").onchange = () => { atual = null; $("aviso").textContent = ""; ranking(); };
-ranking();
 
+// Comandos CSAFE do manual da Concept2: programa o treino e abre a tela de remada
+const be = (n, k) => Array.from({length:k}, (_, i) => Math.floor(n / 256 ** (k-1-i)) % 256);
+function quadro(treino){
+  const porDistancia = treino[0] === "m", meta = +treino.slice(1);
+  const valor = porDistancia ? meta : meta * 100;
+  const parcial = {m500:100, m2000:500, m5000:1000, s1800:36000, s60:2000}[treino];
+  const tipo = porDistancia ? 0x80 : 0x00;
+  const dados = [1,1, porDistancia ? 3 : 5, 3,5,tipo,...be(valor,4), 5,5,tipo,...be(parcial,4), 0x14,1,1, 0x13,2,1,1];
+  const corpo = [0x76, dados.length, ...dados];
+  const soma = corpo.reduce((x,y) => x ^ y, 0);
+  const bytes = [...corpo, soma].flatMap(x => (x >= 0xf0 && x <= 0xf3) ? [0xf3, x - 0xf0] : [x]);
+  return [0xf1, ...bytes, 0xf2];
+}
+async function enviar(){
+  if (!controle) { $("aviso").textContent = "Conecte ao PM5 primeiro."; return; }
+  try {
+    const q = quadro($("treino").value);
+    for (let i = 0; i < q.length; i += 20) await controle.writeValue(Uint8Array.from(q.slice(i, i+20)));
+    $("aviso").textContent = "Treino enviado. Confira a tela do monitor e reme.";
+  } catch (e) { $("aviso").textContent = "Não foi possível enviar: " + e.message; }
+}
+$("enviar").onclick = enviar;
+$("treino").onchange = () => { listas(); if (controle) enviar(); };
+listas();
+
+// Fim do treino: resumo enviado pelo monitor
+function fim(v){ guardar(u24(v,4)/100, u24(v,7)/10); }
 function geral(v){
-  const segundos = u24(v,0)/100, metros = u24(v,3)/10;
-  $("tempo").textContent = mmss(segundos); $("metros").textContent = Math.floor(metros);
-  acompanhar(segundos, metros);
+  const seg = u24(v,0)/100, m = u24(v,3)/10, estado = v.getUint8(8);
+  $("tempo").textContent = mmss(seg); $("metros").textContent = Math.floor(m);
+  // reserva caso o resumo não chegue: 10 = concluído, 11 = encerrado, 12 = registrado
+  if (estado >= 10 && estado <= 12) { if (andamento) { const a = m > 0 ? {seg, m} : andamento; andamento = null; setTimeout(() => guardar(a.seg, a.m), 4000); } }
+  else if (m > 0) andamento = {seg, m};
 }
 function extra1(v){
   $("spm").textContent = v.getUint8(5);
@@ -105,16 +121,19 @@ function extra2(v){ $("kcal").textContent = u16(v,6); }
 $("conectar").onclick = async () => {
   if (!navigator.bluetooth) { $("status").textContent = "Este navegador não tem Bluetooth. Abra no Chrome."; return; }
   try {
-    const device = await navigator.bluetooth.requestDevice({filters:[{namePrefix:"PM5"}], optionalServices:[uuid("0030")]});
+    const device = await navigator.bluetooth.requestDevice({filters:[{namePrefix:"PM5"}], optionalServices:[uuid("0020"), uuid("0030")]});
     $("status").textContent = "Conectando...";
-    device.addEventListener("gattserverdisconnected", () => $("status").textContent = "Desconectado");
-    const service = await (await device.gatt.connect()).getPrimaryService(uuid("0030"));
-    for (const [id, ler] of [["0031",geral],["0032",extra1],["0033",extra2]]) {
+    device.addEventListener("gattserverdisconnected", () => { controle = null; $("status").textContent = "Desconectado"; });
+    const servidor = await device.gatt.connect();
+    controle = await (await servidor.getPrimaryService(uuid("0020"))).getCharacteristic(uuid("0021"));
+    const service = await servidor.getPrimaryService(uuid("0030"));
+    for (const [id, ler] of [["0031",geral],["0032",extra1],["0033",extra2],["0039",fim]]) {
       const c = await service.getCharacteristic(uuid(id));
       c.addEventListener("characteristicvaluechanged", e => ler(e.target.value));
       await c.startNotifications();
     }
     $("status").textContent = "Conectado a " + device.name;
+    try { await navigator.wakeLock.request("screen"); } catch (e) {}
   } catch (e) { $("status").textContent = "Erro: " + e.message; }
 };
 </script>
